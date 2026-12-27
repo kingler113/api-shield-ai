@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API Shield AI — Security Operations Center</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --sidebar: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --high: #f87171;
+      --med: #fbbf24;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; min-height: 100vh; }
+
+    /* Sidebar */
+    aside {
+      width: 250px; background: var(--sidebar); border-right: 1px solid var(--border);
+      padding: 20px 14px; display: flex; flex-direction: column; gap: 8px; position: fixed; height: 100vh;
+    }
+    .brand { font-size: 18px; font-weight: 700; color: var(--accent); padding: 8px 12px 18px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+    .brand span { display: block; font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+    .nav-btn {
+      background: transparent; color: var(--muted); border: none; text-align: left;
+      padding: 11px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; transition: 0.2s;
+    }
+    .nav-btn:hover, .nav-btn.active { background: rgba(56, 189, 248, 0.14); color: var(--accent); font-weight: 600; }
+    .status-pill {
+      margin-top: auto; padding: 10px 12px; background: rgba(52, 211, 153, 0.1);
+      border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 8px; font-size: 12px; color: var(--ok);
+    }
+
+    /* Main Content */
+    main { margin-left: 250px; flex: 1; padding: 26px 32px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+    header h1 { font-size: 22px; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .btn {
+      background: var(--accent); color: #0b1120; border: none; padding: 9px 15px;
+      border-radius: 7px; font-weight: 600; cursor: pointer; font-size: 13px; transition: 0.2s;
+    }
+    .btn:hover:not(:disabled) { opacity: 0.9; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: var(--high); color: #0b1120; }
+    .btn-warn { background: var(--med); color: #0b1120; }
+    .btn-ok { background: var(--ok); color: #0b1120; }
+
+    /* Tabs */
+    .tab { display: none; }
+    .tab.active { display: block; }
+
+    /* Cards & Panels */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 22px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .kpi-val { font-size: 30px; font-weight: 700; margin-top: 8px; }
+    .charts-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 22px; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 20px; }
+    .panel h3 { font-size: 15px; margin-bottom: 14px; }
+
+    /* Table & Filters */
+    .toolbar { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    select, input {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 7px; font-size: 13px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .badge { padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; }
+    .badge-HIGH { background: rgba(248,113,113,0.18); color: var(--high); }
+    .badge-MEDIUM { background: rgba(251,191,36,0.18); color: var(--med); }
+    .badge-OK { background: rgba(52,211,153,0.18); color: var(--ok); }
+
+    /* Simulator Grid */
+    .sim-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    .sim-card p { font-size: 13px; color: var(--muted); margin: 8px 0 14px; line-height: 1.4; }
+    .console {
+      background: #020617; border: 1px solid var(--border); border-radius: 8px;
+      padding: 14px; font-family: Consolas, monospace; font-size: 12px; color: #38bdf8;
+      max-height: 220px; overflow-y: auto; white-space: pre-wrap; margin-top: 14px;
+    }
+
+    /* Toast Popups */
+    .toast-container {
+      position: fixed; right: 22px; bottom: 22px; z-index: 9999;
+      display: flex; flex-direction: column; gap: 10px; max-width: 380px;
+    }
+    .toast {
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-left: 4px solid var(--accent); border-radius: 8px; padding: 12px 14px;
+      font-size: 13px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+      opacity: 0; transform: translateY(10px); transition: 0.25s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.ok { border-left-color: var(--ok); }
+    .toast.warn { border-left-color: var(--med); }
+    .toast.err { border-left-color: var(--high); }
+
+    @media (max-width: 900px) {
+      .kpi-grid, .charts-grid, .sim-grid { grid-template-columns: 1fr; }
+      aside { position: relative; width: 100%; height: auto; }
+      main { margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <aside>
+    <div class="brand">
+      API Shield AI
+      <span>ML + Rule-Based SOC Monitor</span>
+    </div>
+    <button class="nav-btn active" onclick="showTab('overview', this)">Overview</button>
+    <button class="nav-btn" onclick="showTab('alerts', this)">Live Alerts &amp; Logs</button>
+    <button class="nav-btn" onclick="showTab('simulator', this)">Attack Simulator Lab</button>
+    <button class="nav-btn" onclick="showTab('ml', this)">ML Anomaly Engine</button>
+    <button class="nav-btn" onclick="showTab('coverage', this)">OWASP Coverage</button>
+
+    <div class="status-pill">Monitor Active (Auto-refresh 5s)</div>
+  </aside>
+
+  <main>
+    <header>
+      <div>
+        <h1>AI-Based API Security Monitoring</h1>
+        <div class="subtitle">Real-time OWASP API Threat Detection, OpenAPI Drift &amp; Isolation Forest Analytics</div>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button class="btn btn-outline" onclick="loadAlerts()">Refresh</button>
+        <button class="btn" onclick="exportCSV()">Export CSV</button>
+      </div>
+    </header>
+
+    <!-- TAB 1: OVERVIEW -->
+    <section id="overview" class="tab active">
+      <div class="kpi-grid">
+        <div class="card">
+          <div class="kpi-label">Total Alerts</div>
+          <div class="kpi-val" id="kpiTotal">0</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">High Severity</div>
+          <div class="kpi-val" style="color:var(--high)" id="kpiHigh">0</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Medium Severity</div>
+          <div class="kpi-val" style="color:var(--med)" id="kpiMed">0</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Max Risk Score</div>
+          <div class="kpi-val" style="color:var(--accent)" id="kpiMaxRisk">0</div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="panel">
+          <h3>Alerts by Attack Category</h3>
+          <canvas id="typeChart" height="110"></canvas>
+        </div>
+        <div class="panel">
+          <h3>Severity Distribution</h3>
+          <canvas id="sevChart" height="110"></canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Latest 5 Security Alerts</h3>
+        <table>
+          <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Risk</th><th>Reason</th></tr></thead>
+          <tbody id="overviewBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: ALERTS -->
+    <section id="alerts" class="tab">
+      <div class="panel">
+        <div class="toolbar">
+          <input type="text" id="searchInput" placeholder="Search IP, path, or reason..." oninput="renderAlertsTable()" style="flex:1; min-width:200px;" />
+          <select id="typeFilter" onchange="renderAlertsTable()">
+            <option value="">All Attack Types</option>
+            <option value="BOLA_ACCESS">BOLA_ACCESS</option>
+            <option value="BRUTE_FORCE_LOGIN">BRUTE_FORCE_LOGIN</option>
+            <option value="RATE_ABUSE">RATE_ABUSE</option>
+            <option value="OPENAPI_DRIFT">OPENAPI_DRIFT</option>
+            <option value="ML_ANOMALY">ML_ANOMALY</option>
+          </select>
+          <select id="sevFilter" onchange="renderAlertsTable()">
+            <option value="">All Severities</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+          </select>
+        </div>
+        <table>
+          <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Risk</th><th>IP</th><th>User</th><th>Path</th><th>Reason</th></tr></thead>
+          <tbody id="alertsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: SIMULATOR -->
+    <section id="simulator" class="tab">
+      <div class="sim-grid">
+        <div class="card sim-card">
+          <h3>1. Normal User Traffic</h3>
+          <p>Sends valid login and authorized order access (alice reading alice's orders) to build clean baseline data.</p>
+          <button class="btn btn-ok" onclick="simNormal(this)">Send Normal Traffic</button>
+        </div>
+        <div class="card sim-card">
+          <h3>2. BOLA Attack (API1)</h3>
+          <p>Simulates user <b>alice</b> attempting to read <b>bob</b>'s private orders without authorization.</p>
+          <button class="btn btn-danger" onclick="simBOLA(this)">Trigger BOLA Attack</button>
+        </div>
+        <div class="card sim-card">
+          <h3>3. Brute-Force Login</h3>
+          <p>Fires 5 consecutive invalid login attempts (HTTP 401) from the same IP to trigger brute-force detection.</p>
+          <button class="btn btn-danger" onclick="simBruteForce(this)">Trigger Brute-Force (5x)</button>
+        </div>
+        <div class="card sim-card">
+          <h3>4. Rate Abuse Burst</h3>
+          <p>Sends 18 rapid GET /health requests in under 10 seconds to trigger rate-limit abuse &amp; 429 block.</p>
+          <button class="btn btn-warn" onclick="simRateAbuse(this)">Trigger Rate Burst (18x)</button>
+        </div>
+        <div class="card sim-card">
+          <h3>5. OpenAPI Schema Drift</h3>
+          <p>Hits an undeclared/shadow endpoint (<code>/api/v1/shadow-admin</code>) to test drift detection.</p>
+          <button class="btn btn-warn" onclick="simDrift(this)">Trigger Drift Alert</button>
+        </div>
+      </div>
+      <div class="console" id="simConsole">Simulator ready. Click any button above to run live tests against FastAPI...</div>
+    </section>
+
+    <!-- TAB 4: ML ENGINE -->
+    <section id="ml" class="tab">
+      <div class="sim-grid">
+        <div class="card sim-card">
+          <h3>Train Isolation Forest Model</h3>
+          <p>Aggregates SQLite <code>api_logs</code> into 1-minute windows (request count, 4xx errors, avg payload size, latency, unique paths) and saves <code>isolation_forest_model.joblib</code>.</p>
+          <button class="btn" onclick="trainML(this)">Train ML Model</button>
+        </div>
+        <div class="card sim-card">
+          <h3>Run Anomaly Scan</h3>
+          <p>Queues background scoring via <code>POST /ml/scan</code> and writes detected anomalies to the <code>alerts</code> table.</p>
+          <button class="btn btn-ok" onclick="scanML(this)">Run ML Scan</button>
+        </div>
+      </div>
+      <div class="console" id="mlConsole">ML engine controls ready.</div>
+    </section>
+
+    <!-- TAB 5: OWASP COVERAGE -->
+    <section id="coverage" class="tab">
+      <div class="panel">
+        <h3>Abstract &amp; OWASP API Top 10 Implementation Status</h3>
+        <table>
+          <thead><tr><th>Security Domain</th><th>Detection Method</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td>Broken Object Level Authorization (BOLA)</td><td>Header owner vs. path resource check (<code>detector.py</code>)</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>Brute-Force / Broken Authentication</td><td>Sliding window 401 failure counter</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>Rate Limit / Resource Abuse</td><td>Sliding window request burst + 429 IP block</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>OpenAPI Schema Drift / Shadow APIs</td><td>Post-routing <code>request.scope.get("route")</code> + 404 check</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>AI / ML Anomaly Detection</td><td>Scikit-learn Isolation Forest on windowed features</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>Real-Time Visualization &amp; Reporting</td><td>Chart.js SOC Dashboard + CSV Export</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    let allAlerts = [];
+    let typeChart, sevChart;
+
+    function showTab(id, btn) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      btn.classList.add('active');
+    }
+
+    function logTo(elId, msg) {
+      const box = document.getElementById(elId);
+      const time = new Date().toLocaleTimeString();
+      box.textContent = `[${time}] ${msg}\n` + box.textContent;
+    }
+
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.textContent = msg;
+      container.appendChild(toast);
+      requestAnimationFrame(() => toast.classList.add('show'));
+      setTimeout(() => {
+        toast.classList.remove('show');
+        setTimeout(() => toast.remove(), 250);
+      }, 3200);
+    }
+
+    async function loadAlerts() {
+      try {
+        const res = await fetch('/alerts?limit=100');
+        const data = await res.json();
+        allAlerts = data.alerts || [];
+
+        const high = allAlerts.filter(a => a.severity === 'HIGH').length;
+        const med = allAlerts.filter(a => a.severity === 'MEDIUM').length;
+        const maxRisk = allAlerts.length ? Math.max(...allAlerts.map(a => a.risk_score)) : 0;
+
+        document.getElementById('kpiTotal').textContent = allAlerts.length;
+        document.getElementById('kpiHigh').textContent = high;
+        document.getElementById('kpiMed').textContent = med;
+        document.getElementById('kpiMaxRisk').textContent = maxRisk;
+
+        document.getElementById('overviewBody').innerHTML = allAlerts.slice(0, 5).map(a => `
+          <tr>
+            <td>${a.timestamp.slice(11, 19)}</td>
+            <td>${a.alert_type}</td>
+            <td><span class="badge badge-${a.severity}">${a.severity}</span></td>
+            <td>${a.risk_score}</td>
+            <td>${a.reason}</td>
+          </tr>
+        `).join('');
+
+        renderAlertsTable();
+        renderCharts(high, med);
+      } catch (e) {
+        console.error('Failed to fetch alerts:', e);
+      }
+    }
+
+    function renderAlertsTable() {
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const t = document.getElementById('typeFilter').value;
+      const s = document.getElementById('sevFilter').value;
+
+      const filtered = allAlerts.filter(a => {
+        if (t && a.alert_type !== t) return false;
+        if (s && a.severity !== s) return false;
+        if (q && !`${a.client_ip} ${a.path} ${a.reason} ${a.user_id}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      document.getElementById('alertsBody').innerHTML = filtered.map(a => `
+        <tr>
+          <td>${a.timestamp.slice(11, 19)}</td>
+          <td>${a.alert_type}</td>
+          <td><span class="badge badge-${a.severity}">${a.severity}</span></td>
+          <td>${a.risk_score}</td>
+          <td>${a.client_ip}</td>
+          <td>${a.user_id}</td>
+          <td>${a.path}</td>
+          <td>${a.reason}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderCharts(high, med) {
+      const counts = {};
+      allAlerts.forEach(a => counts[a.alert_type] = (counts[a.alert_type] || 0) + 1);
+
+      const tCtx = document.getElementById('typeChart').getContext('2d');
+      if (typeChart) typeChart.destroy();
+      typeChart = new Chart(tCtx, {
+        type: 'bar',
+        data: {
+          labels: Object.keys(counts),
+          datasets: [{ label: 'Alerts', data: Object.values(counts), backgroundColor: '#38bdf8' }]
+        },
+        options: { plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#94a3b8' } } } }
+      });
+
+      const sCtx = document.getElementById('sevChart').getContext('2d');
+      if (sevChart) sevChart.destroy();
+      sevChart = new Chart(sCtx, {
+        type: 'doughnut',
+        data: {
+          labels: ['HIGH', 'MEDIUM'],
+          datasets: [{ data: [high, med], backgroundColor: ['#f87171', '#fbbf24'] }]
+        },
+        options: { plugins: { legend: { labels: { color: '#e2e8f0' } } } }
+      });
+    }
+
+    async function runSim(btn, label, type, fn) {
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Running...';
+      showToast(`Executing: ${label}`, 'info');
+      try {
+        const resultMsg = await fn();
+        logTo('simConsole', resultMsg);
+        showToast(resultMsg, type);
+        await loadAlerts();
+      } catch (e) {
+        const errMsg = `${label} failed: ${e.message}`;
+        logTo('simConsole', errMsg);
+        showToast(errMsg, 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    }
+
+    function simNormal(btn) {
+      runSim(btn, 'Normal Traffic', 'ok', async () => {
+        const r1 = await fetch('/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({username:'alice', password:'pass123'}) });
+        const r2 = await fetch('/users/alice/orders', { headers: {'x-user-id':'alice'} });
+        return `Normal traffic sent (login: ${r1.status}, orders: ${r2.status}).`;
+      });
+    }
+
+    function simBOLA(btn) {
+      runSim(btn, 'BOLA Attack', 'err', async () => {
+        const r = await fetch('/users/bob/orders', { headers: {'x-user-id':'alice'} });
+        return `BOLA attack sent (HTTP ${r.status}): alice requested bob's orders.`;
+      });
+    }
+
+    function simBruteForce(btn) {
+      runSim(btn, 'Brute-Force (5x)', 'err', async () => {
+        const res = await Promise.all(Array.from({length: 5}, () =>
+          fetch('/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({username:'alice', password:'wrong'}) })
+        ));
+        return `Brute-force sent (5x HTTP ${res[0].status}).`;
+      });
+    }
+
+    function simRateAbuse(btn) {
+      runSim(btn, 'Rate Burst (18x)', 'warn', async () => {
+        const res = await Promise.all(Array.from({length: 18}, () => fetch('/health')));
+        const blocked = res.filter(r => r.status === 429).length;
+        return `Rate burst sent (18x) — ${blocked} requests got HTTP 429 active block.`;
+      });
+    }
+
+    function simDrift(btn) {
+      runSim(btn, 'OpenAPI Drift', 'warn', async () => {
+        const r = await fetch('/api/v1/shadow-admin');
+        return `Drift probe sent (HTTP ${r.status}): /api/v1/shadow-admin.`;
+      });
+    }
+
+    async function trainML(btn) {
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Training...';
+      showToast('Training Isolation Forest model...', 'info');
+      try {
+        const r = await fetch('/ml/train', { method: 'POST' });
+        const data = await r.json();
+        const msg = `TRAIN RESULT: ${JSON.stringify(data)}`;
+        logTo('mlConsole', msg);
+        showToast('ML model training complete', 'ok');
+      } catch (e) {
+        logTo('mlConsole', `Train failed: ${e.message}`);
+        showToast('ML training failed', 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    }
+
+    async function scanML(btn) {
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      showToast('Queueing ML anomaly scan...', 'info');
+      try {
+        const r = await fetch('/ml/scan', { method: 'POST' });
+        const data = await r.json();
+        logTo('mlConsole', `SCAN RESULT: ${JSON.stringify(data)} — Refreshing alerts...`);
+        showToast('ML scan queued; refreshing alerts', 'ok');
+        setTimeout(loadAlerts, 1500);
+      } catch (e) {
+        logTo('mlConsole', `Scan failed: ${e.message}`);
+        showToast('ML scan failed', 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    }
+
+    function exportCSV() {
+      const rows = [['Time','Type','Severity','Risk','IP','User','Path','Reason']];
+      allAlerts.forEach(a => rows.push([a.timestamp, a.alert_type, a.severity, a.risk_score, a.client_ip, a.user_id, a.path, `"${a.reason.replace(/"/g,'""')}"`]));
+      const csv = rows.map(r => r.join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'api_security_alerts.csv';
+      a.click();
+      showToast('Exported api_security_alerts.csv', 'ok');
+    }
+
+    loadAlerts();
+    setInterval(loadAlerts, 5000);
+  </script>
+</body>
+</html>
