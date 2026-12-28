@@ -74,12 +74,33 @@
       padding: 8px 12px; border-radius: 7px; font-size: 13px;
     }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
     th { color: var(--muted); font-weight: 600; }
     .badge { padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; }
     .badge-HIGH { background: rgba(248,113,113,0.18); color: var(--high); }
     .badge-MEDIUM { background: rgba(251,191,36,0.18); color: var(--med); }
     .badge-OK { background: rgba(52,211,153,0.18); color: var(--ok); }
+
+    /* XAI Badges */
+    .xai-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+    .xai-badge {
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #bae6fd;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .reason-sub { color: var(--muted); font-size: 12px; line-height: 1.35; }
+
+    /* Policy Tuning Form */
+    .policy-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px; margin-top: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+    .field-check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; padding-top: 18px; }
 
     /* Simulator Grid */
     .sim-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
@@ -124,6 +145,7 @@
     <button class="nav-btn" onclick="showTab('alerts', this)">Live Alerts &amp; Logs</button>
     <button class="nav-btn" onclick="showTab('simulator', this)">Attack Simulator Lab</button>
     <button class="nav-btn" onclick="showTab('ml', this)">ML Anomaly Engine</button>
+    <button class="nav-btn" onclick="showTab('policy', this)">Policy Tuning</button>
     <button class="nav-btn" onclick="showTab('coverage', this)">OWASP Coverage</button>
 
     <div class="status-pill">Monitor Active (Auto-refresh 5s)</div>
@@ -176,7 +198,7 @@
       <div class="panel">
         <h3>Latest 5 Security Alerts</h3>
         <table>
-          <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Risk</th><th>Reason</th></tr></thead>
+          <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Risk</th><th>Reason &amp; XAI</th></tr></thead>
           <tbody id="overviewBody"></tbody>
         </table>
       </div>
@@ -202,7 +224,7 @@
           </select>
         </div>
         <table>
-          <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Risk</th><th>IP</th><th>User</th><th>Path</th><th>Reason</th></tr></thead>
+          <thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Risk</th><th>IP</th><th>User</th><th>Path</th><th>Reason &amp; XAI</th></tr></thead>
           <tbody id="alertsBody"></tbody>
         </table>
       </div>
@@ -245,19 +267,67 @@
       <div class="sim-grid">
         <div class="card sim-card">
           <h3>Train Isolation Forest Model</h3>
-          <p>Aggregates SQLite <code>api_logs</code> into 1-minute windows (request count, 4xx errors, avg payload size, latency, unique paths) and saves <code>isolation_forest_model.joblib</code>.</p>
+          <p>Aggregates SQLite <code>api_logs</code> into 1-minute windows (request count, 4xx errors, avg payload size, latency, unique paths) and saves <code>isolation_forest_model.joblib</code> + XAI baseline.</p>
           <button class="btn" onclick="trainML(this)">Train ML Model</button>
         </div>
         <div class="card sim-card">
           <h3>Run Anomaly Scan</h3>
-          <p>Queues background scoring via <code>POST /ml/scan</code> and writes detected anomalies to the <code>alerts</code> table.</p>
+          <p>Queues background scoring via <code>POST /ml/scan</code> and writes detected anomalies with XAI z-scores to the <code>alerts</code> table.</p>
           <button class="btn btn-ok" onclick="scanML(this)">Run ML Scan</button>
         </div>
       </div>
       <div class="console" id="mlConsole">ML engine controls ready.</div>
     </section>
 
-    <!-- TAB 5: OWASP COVERAGE -->
+    <!-- TAB 5: POLICY TUNING -->
+    <section id="policy" class="tab">
+      <div class="panel">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div>
+            <h3>Live Policy Tuning (<code>/api/settings</code>)</h3>
+            <div class="subtitle">Update rate limits, rule thresholds, and ML sensitivity without redeploying.</div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-outline" onclick="resetPolicy()">Reset Defaults</button>
+            <button class="btn" onclick="savePolicy()">Save Policy</button>
+          </div>
+        </div>
+
+        <div class="policy-grid">
+          <label class="field">Rate Limit Max Req
+            <input id="pol-rate-max" type="number" min="1" />
+          </label>
+          <label class="field">Rate Window (sec)
+            <input id="pol-rate-win" type="number" min="1" />
+          </label>
+          <label class="field">Block Duration (sec)
+            <input id="pol-block-sec" type="number" min="1" />
+          </label>
+          <label class="field">Brute Force 401 Limit
+            <input id="pol-bf-max" type="number" min="1" />
+          </label>
+          <label class="field">BOLA Threshold
+            <input id="pol-bola-max" type="number" min="1" />
+          </label>
+          <label class="field">Alert Cooldown (sec)
+            <input id="pol-cooldown" type="number" min="0" />
+          </label>
+          <label class="field">ML Contamination (0.01–0.45)
+            <input id="pol-ml-cont" type="number" step="0.01" min="0.01" max="0.45" />
+          </label>
+          <label class="field">ML High Risk Threshold
+            <input id="pol-ml-high" type="number" min="50" max="99" />
+          </label>
+          <label class="field field-check">
+            <input id="pol-drift" type="checkbox" />
+            OpenAPI Drift Alerts Enabled
+          </label>
+        </div>
+        <div id="policyStatus" style="margin-top:14px; font-size:13px; color:var(--accent);"></div>
+      </div>
+    </section>
+
+    <!-- TAB 6: OWASP COVERAGE -->
     <section id="coverage" class="tab">
       <div class="panel">
         <h3>Abstract &amp; OWASP API Top 10 Implementation Status</h3>
@@ -268,8 +338,8 @@
             <tr><td>Brute-Force / Broken Authentication</td><td>Sliding window 401 failure counter</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
             <tr><td>Rate Limit / Resource Abuse</td><td>Sliding window request burst + 429 IP block</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
             <tr><td>OpenAPI Schema Drift / Shadow APIs</td><td>Post-routing <code>request.scope.get("route")</code> + 404 check</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
-            <tr><td>AI / ML Anomaly Detection</td><td>Scikit-learn Isolation Forest on windowed features</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
-            <tr><td>Real-Time Visualization &amp; Reporting</td><td>Chart.js SOC Dashboard + CSV Export</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>Explainable AI (XAI) Anomaly Detection</td><td>Isolation Forest + baseline z-score driver attributions</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
+            <tr><td>Live Policy Tuning &amp; Visualization</td><td><code>/api/settings</code> runtime JSON + Chart.js SOC Dashboard</td><td><span class="badge badge-OK">IMPLEMENTED</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -282,11 +352,35 @@
     let allAlerts = [];
     let typeChart, sevChart;
 
+    function escapeHtml(str = '') {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatReasonWithXai(reason = '') {
+      const match = reason.match(/\[([^\]]+)\]/);
+      if (!match) return `<div class="reason-sub">${escapeHtml(reason)}</div>`;
+
+      const badges = match[1]
+        .split(';')
+        .map(d => d.trim())
+        .filter(Boolean)
+        .map(d => `<span class="xai-badge">${escapeHtml(d)}</span>`)
+        .join('');
+
+      const rest = reason.replace(match[0], '').replace(/^\s*\|\s*/, '');
+      return `<div class="xai-row">${badges}</div><div class="reason-sub">${escapeHtml(rest)}</div>`;
+    }
+
     function showTab(id, btn) {
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.getElementById(id).classList.add('active');
-      btn.classList.add('active');
+      if (btn) btn.classList.add('active');
+      if (id === 'policy') loadPolicy();
     }
 
     function logTo(elId, msg) {
@@ -325,11 +419,11 @@
 
         document.getElementById('overviewBody').innerHTML = allAlerts.slice(0, 5).map(a => `
           <tr>
-            <td>${a.timestamp.slice(11, 19)}</td>
-            <td>${a.alert_type}</td>
-            <td><span class="badge badge-${a.severity}">${a.severity}</span></td>
-            <td>${a.risk_score}</td>
-            <td>${a.reason}</td>
+            <td>${escapeHtml((a.timestamp || '').slice(11, 19))}</td>
+            <td>${escapeHtml(a.alert_type)}</td>
+            <td><span class="badge badge-${escapeHtml(a.severity)}">${escapeHtml(a.severity)}</span></td>
+            <td>${escapeHtml(a.risk_score)}</td>
+            <td>${formatReasonWithXai(a.reason)}</td>
           </tr>
         `).join('');
 
@@ -354,14 +448,14 @@
 
       document.getElementById('alertsBody').innerHTML = filtered.map(a => `
         <tr>
-          <td>${a.timestamp.slice(11, 19)}</td>
-          <td>${a.alert_type}</td>
-          <td><span class="badge badge-${a.severity}">${a.severity}</span></td>
-          <td>${a.risk_score}</td>
-          <td>${a.client_ip}</td>
-          <td>${a.user_id}</td>
-          <td>${a.path}</td>
-          <td>${a.reason}</td>
+          <td>${escapeHtml((a.timestamp || '').slice(11, 19))}</td>
+          <td>${escapeHtml(a.alert_type)}</td>
+          <td><span class="badge badge-${escapeHtml(a.severity)}">${escapeHtml(a.severity)}</span></td>
+          <td>${escapeHtml(a.risk_score)}</td>
+          <td>${escapeHtml(a.client_ip)}</td>
+          <td>${escapeHtml(a.user_id)}</td>
+          <td>${escapeHtml(a.path)}</td>
+          <td>${formatReasonWithXai(a.reason)}</td>
         </tr>
       `).join('');
     }
@@ -391,6 +485,57 @@
         },
         options: { plugins: { legend: { labels: { color: '#e2e8f0' } } } }
       });
+    }
+
+    async function loadPolicy() {
+      try {
+        const res = await fetch('/api/settings');
+        const data = await res.json();
+        const p = data.policy || {};
+        document.getElementById('pol-rate-max').value = p.rate_limit_max_req ?? 15;
+        document.getElementById('pol-rate-win').value = p.rate_limit_window_sec ?? 10;
+        document.getElementById('pol-block-sec').value = p.block_duration_sec ?? 30;
+        document.getElementById('pol-bf-max').value = p.brute_force_max_401 ?? 4;
+        document.getElementById('pol-bola-max').value = p.bola_threshold ?? 3;
+        document.getElementById('pol-cooldown').value = p.alert_cooldown_sec ?? 15;
+        document.getElementById('pol-ml-cont').value = p.ml_contamination ?? 0.1;
+        document.getElementById('pol-ml-high').value = p.ml_high_risk_threshold ?? 80;
+        document.getElementById('pol-drift').checked = Boolean(p.openapi_drift_enabled);
+      } catch (e) {
+        document.getElementById('policyStatus').textContent = 'Failed to load policy.';
+      }
+    }
+
+    async function savePolicy() {
+      const payload = {
+        rate_limit_max_req: Number(document.getElementById('pol-rate-max').value),
+        rate_limit_window_sec: Number(document.getElementById('pol-rate-win').value),
+        block_duration_sec: Number(document.getElementById('pol-block-sec').value),
+        brute_force_max_401: Number(document.getElementById('pol-bf-max').value),
+        bola_threshold: Number(document.getElementById('pol-bola-max').value),
+        alert_cooldown_sec: Number(document.getElementById('pol-cooldown').value),
+        ml_contamination: Number(document.getElementById('pol-ml-cont').value),
+        ml_high_risk_threshold: Number(document.getElementById('pol-ml-high').value),
+        openapi_drift_enabled: document.getElementById('pol-drift').checked,
+      };
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      const msg = res.ok ? 'Policy updated live.' : (data.detail || 'Failed to update policy.');
+      document.getElementById('policyStatus').textContent = msg;
+      showToast(msg, res.ok ? 'ok' : 'err');
+    }
+
+    async function resetPolicy() {
+      const res = await fetch('/api/settings/reset', { method: 'POST' });
+      if (res.ok) {
+        await loadPolicy();
+        document.getElementById('policyStatus').textContent = 'Reset to default policy.';
+        showToast('Policy reset to defaults', 'ok');
+      }
     }
 
     async function runSim(btn, label, type, fn) {
@@ -494,7 +639,7 @@
 
     function exportCSV() {
       const rows = [['Time','Type','Severity','Risk','IP','User','Path','Reason']];
-      allAlerts.forEach(a => rows.push([a.timestamp, a.alert_type, a.severity, a.risk_score, a.client_ip, a.user_id, a.path, `"${a.reason.replace(/"/g,'""')}"`]));
+      allAlerts.forEach(a => rows.push([a.timestamp, a.alert_type, a.severity, a.risk_score, a.client_ip, a.user_id, a.path, `"${String(a.reason || '').replace(/"/g,'""')}"`]));
       const csv = rows.map(r => r.join(',')).join('\n');
       const blob = new Blob([csv], { type: 'text/csv' });
       const a = document.createElement('a');
