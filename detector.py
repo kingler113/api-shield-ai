@@ -1,15 +1,14 @@
 from collections import defaultdict, deque
 import time
+
 from db import create_alert
+from policy import load_policy
 
 # In-memory sliding windows & mitigation state (prototype level)
 FAILED_LOGINS = defaultdict(deque)    # client_ip -> timestamps
 REQUEST_TIMES = defaultdict(deque)   # client_ip -> timestamps
 BLOCKED_IPS = {}                     # client_ip -> block_until_epoch
 ALERT_COOLDOWNS = {}                 # (client_ip, alert_type) -> last_alert_epoch
-
-COOLDOWN_SECONDS = 15
-BLOCK_DURATION_SECONDS = 30
 
 
 def is_ip_blocked(client_ip: str) -> tuple[bool, int]:
@@ -30,11 +29,15 @@ def _emit_alert_with_cooldown(
     user_id: str,
     path: str,
     reason: str,
+    cooldown_sec: int | None = None,
 ):
     now = time.time()
+    policy = load_policy()
+    cooldown = int(cooldown_sec if cooldown_sec is not None else policy.get("alert_cooldown_sec", 15))
+
     key = (client_ip, alert_type)
     last_sent = ALERT_COOLDOWNS.get(key, 0)
-    if now - last_sent < COOLDOWN_SECONDS:
+    if now - last_sent < cooldown:
         return
     ALERT_COOLDOWNS[key] = now
     create_alert(
@@ -56,14 +59,22 @@ def run_rule_checks(
     status_code: int,
 ):
     now = time.time()
+    policy = load_policy()
 
-    # 1. Rate abuse check (15+ requests in 10s) + temporary 429 block
+    rate_max = int(policy.get("rate_limit_max_req", 15))
+    rate_window = int(policy.get("rate_limit_window_sec", 10))
+    block_duration = int(policy.get("block_duration_sec", 30))
+    brute_force_max = int(policy.get("brute_force_max_401", 4))
+    bola_threshold = int(policy.get("bola_threshold", 3))
+    cooldown_sec = int(policy.get("alert_cooldown_sec", 15))
+
+    # 1. Rate abuse check + temporary 429 block
     req_q = REQUEST_TIMES[client_ip]
     req_q.append(now)
-    while req_q and now - req_q[0] > 10:
+    while req_q and now - req_q[0] > rate_window:
         req_q.popleft()
-    if len(req_q) >= 15:
-        BLOCKED_IPS[client_ip] = now + BLOCK_DURATION_SECONDS
+    if len(req_q) >= rate_max:
+        BLOCKED_IPS[client_ip] = now + block_duration
         _emit_alert_with_cooldown(
             alert_type="RATE_ABUSE",
             severity="MEDIUM",
@@ -71,16 +82,20 @@ def run_rule_checks(
             client_ip=client_ip,
             user_id=user_id,
             path=path,
-            reason=f"{len(req_q)} requests in 10s from {client_ip} — IP blocked for {BLOCK_DURATION_SECONDS}s",
+            reason=(
+                f"{len(req_q)} requests in {rate_window}s from {client_ip} — "
+                f"IP blocked for {block_duration}s"
+            ),
+            cooldown_sec=cooldown_sec,
         )
 
-    # 2. Brute-force login check (4+ failed 401s in 60s)
+    # 2. Brute-force login check
     if path == "/login" and status_code == 401:
         fail_q = FAILED_LOGINS[client_ip]
         fail_q.append(now)
         while fail_q and now - fail_q[0] > 60:
             fail_q.popleft()
-        if len(fail_q) >= 4:
+        if len(fail_q) >= brute_force_max:
             _emit_alert_with_cooldown(
                 alert_type="BRUTE_FORCE_LOGIN",
                 severity="HIGH",
@@ -89,6 +104,7 @@ def run_rule_checks(
                 user_id=user_id,
                 path=path,
                 reason=f"{len(fail_q)} failed login attempts in 60s from {client_ip}",
+                cooldown_sec=cooldown_sec,
             )
 
     # 3. BOLA check on /users/{target_user}/orders
@@ -97,12 +113,21 @@ def run_rule_checks(
         if len(parts) == 3:
             target_user = parts[1]
             if user_id == "anonymous" or user_id != target_user:
-                _emit_alert_with_cooldown(
-                    alert_type="BOLA_ACCESS",
-                    severity="HIGH",
-                    risk_score=90,
-                    client_ip=client_ip,
-                    user_id=user_id,
-                    path=path,
-                    reason=f"User '{user_id}' attempted to access orders owned by '{target_user}'",
-                )
+                bola_q = FAILED_LOGINS[f"bola:{client_ip}"]
+                bola_q.append(now)
+                while bola_q and now - bola_q[0] > 60:
+                    bola_q.popleft()
+                if len(bola_q) >= bola_threshold:
+                    _emit_alert_with_cooldown(
+                        alert_type="BOLA_ACCESS",
+                        severity="HIGH",
+                        risk_score=90,
+                        client_ip=client_ip,
+                        user_id=user_id,
+                        path=path,
+                        reason=(
+                            f"User '{user_id}' attempted {len(bola_q)} cross-user order "
+                            f"accesses targeting '{target_user}'"
+                        ),
+                        cooldown_sec=cooldown_sec,
+                    )
