@@ -94,13 +94,27 @@
     }
     .reason-sub { color: var(--muted); font-size: 12px; line-height: 1.35; }
 
-    /* Policy Tuning Form */
+    /* Policy Tuning Form & Feedback */
     .policy-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 14px; margin-top: 14px;
     }
     .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
     .field-check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; padding-top: 18px; }
+    .status-banner {
+      margin-top: 14px; padding: 10px 12px; border-radius: 8px;
+      font-size: 13px; border: 1px solid transparent; display: none;
+    }
+    .status-banner.show { display: block; }
+    .status-banner.ok { background: rgba(52,211,153,0.12); border-color: rgba(52,211,153,0.35); color: var(--ok); }
+    .status-banner.err { background: rgba(248,113,113,0.12); border-color: rgba(248,113,113,0.35); color: var(--high); }
+    .status-banner.info { background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.35); color: var(--accent); }
+    .dirty-pill {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      background: rgba(251,191,36,0.16); color: var(--med); border: 1px solid rgba(251,191,36,0.4);
+      display: none;
+    }
+    .dirty-pill.show { display: inline-block; }
 
     /* Simulator Grid */
     .sim-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
@@ -287,9 +301,10 @@
             <h3>Live Policy Tuning (<code>/api/settings</code>)</h3>
             <div class="subtitle">Update rate limits, rule thresholds, and ML sensitivity without redeploying.</div>
           </div>
-          <div style="display:flex; gap:8px;">
-            <button class="btn btn-outline" onclick="resetPolicy()">Reset Defaults</button>
-            <button class="btn" onclick="savePolicy()">Save Policy</button>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span id="policyDirty" class="dirty-pill">Unsaved changes</span>
+            <button id="btnResetPolicy" class="btn btn-outline" onclick="resetPolicy(this)">Reset Defaults</button>
+            <button id="btnSavePolicy" class="btn" onclick="savePolicy(this)">Save Policy</button>
           </div>
         </div>
 
@@ -323,7 +338,7 @@
             OpenAPI Drift Alerts Enabled
           </label>
         </div>
-        <div id="policyStatus" style="margin-top:14px; font-size:13px; color:var(--accent);"></div>
+        <div id="policyStatus" class="status-banner"></div>
       </div>
     </section>
 
@@ -359,6 +374,7 @@
   <script>
     let allAlerts = [];
     let typeChart, sevChart;
+    let lastSavedPolicy = null;
 
     function escapeHtml(str = '') {
       return String(str)
@@ -496,6 +512,49 @@
       });
     }
 
+    function readPolicyForm() {
+      return {
+        rate_limit_max_req: Number(document.getElementById('pol-rate-max').value),
+        rate_limit_window_sec: Number(document.getElementById('pol-rate-win').value),
+        block_duration_sec: Number(document.getElementById('pol-block-sec').value),
+        brute_force_max_401: Number(document.getElementById('pol-bf-max').value),
+        bola_threshold: Number(document.getElementById('pol-bola-max').value),
+        alert_cooldown_sec: Number(document.getElementById('pol-cooldown').value),
+        ml_contamination: Number(document.getElementById('pol-ml-cont').value),
+        ml_high_risk_threshold: Number(document.getElementById('pol-ml-high').value),
+        openapi_drift_enabled: document.getElementById('pol-drift').checked,
+      };
+    }
+
+    function setPolicyBanner(msg, type = 'info') {
+      const el = document.getElementById('policyStatus');
+      const ts = new Date().toLocaleTimeString();
+      el.className = `status-banner show ${type}`;
+      el.textContent = `[${ts}] ${msg}`;
+    }
+
+    function updateDirtyIndicator() {
+      const pill = document.getElementById('policyDirty');
+      if (!pill || !lastSavedPolicy) return;
+      const current = readPolicyForm();
+      const isDirty = Object.keys(lastSavedPolicy).some(k => current[k] !== lastSavedPolicy[k]);
+      pill.classList.toggle('show', isDirty);
+    }
+
+    function bindPolicyDirtyListeners() {
+      [
+        'pol-rate-max', 'pol-rate-win', 'pol-block-sec', 'pol-bf-max',
+        'pol-bola-max', 'pol-cooldown', 'pol-ml-cont', 'pol-ml-high', 'pol-drift'
+      ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && !el.dataset.bound) {
+          el.dataset.bound = '1';
+          el.addEventListener('input', updateDirtyIndicator);
+          el.addEventListener('change', updateDirtyIndicator);
+        }
+      });
+    }
+
     async function loadPolicy() {
       try {
         const res = await fetch('/api/settings');
@@ -510,42 +569,63 @@
         document.getElementById('pol-ml-cont').value = p.ml_contamination ?? 0.1;
         document.getElementById('pol-ml-high').value = p.ml_high_risk_threshold ?? 80;
         document.getElementById('pol-drift').checked = Boolean(p.openapi_drift_enabled);
+        lastSavedPolicy = readPolicyForm();
+        bindPolicyDirtyListeners();
+        updateDirtyIndicator();
       } catch (e) {
-        document.getElementById('policyStatus').textContent = 'Failed to load policy.';
+        setPolicyBanner('Failed to load policy from /api/settings.', 'err');
       }
     }
 
-    async function savePolicy() {
-      const payload = {
-        rate_limit_max_req: Number(document.getElementById('pol-rate-max').value),
-        rate_limit_window_sec: Number(document.getElementById('pol-rate-win').value),
-        block_duration_sec: Number(document.getElementById('pol-block-sec').value),
-        brute_force_max_401: Number(document.getElementById('pol-bf-max').value),
-        bola_threshold: Number(document.getElementById('pol-bola-max').value),
-        alert_cooldown_sec: Number(document.getElementById('pol-cooldown').value),
-        ml_contamination: Number(document.getElementById('pol-ml-cont').value),
-        ml_high_risk_threshold: Number(document.getElementById('pol-ml-high').value),
-        openapi_drift_enabled: document.getElementById('pol-drift').checked,
-      };
-      const res = await fetch('/api/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      const msg = res.ok ? 'Policy updated live.' : (data.detail || 'Failed to update policy.');
-      document.getElementById('policyStatus').textContent = msg;
-      showToast(msg, res.ok ? 'ok' : 'err');
-      if (res.ok) loadPolicySummary();
+    async function savePolicy(btn) {
+      const oldText = btn ? btn.textContent : 'Save Policy';
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+      setPolicyBanner('Saving runtime policy...', 'info');
+      try {
+        const payload = readPolicyForm();
+        const res = await fetch('/api/settings', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to update policy.');
+        lastSavedPolicy = readPolicyForm();
+        updateDirtyIndicator();
+        const msg = 'Policy updated live & persisted.';
+        setPolicyBanner(msg, 'ok');
+        showToast(msg, 'ok');
+        if (btn) { btn.textContent = 'Saved ✓'; setTimeout(() => { btn.textContent = oldText; }, 1400); }
+        loadPolicySummary();
+      } catch (e) {
+        setPolicyBanner(e.message, 'err');
+        showToast(e.message, 'err');
+        if (btn) btn.textContent = oldText;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
-    async function resetPolicy() {
-      const res = await fetch('/api/settings/reset', { method: 'POST' });
-      if (res.ok) {
+    async function resetPolicy(btn) {
+      const oldText = btn ? btn.textContent : 'Reset Defaults';
+      if (btn) { btn.disabled = true; btn.textContent = 'Resetting...'; }
+      setPolicyBanner('Resetting policy to defaults...', 'info');
+      try {
+        const res = await fetch('/api/settings/reset', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to reset policy.');
         await loadPolicy();
         await loadPolicySummary();
-        document.getElementById('policyStatus').textContent = 'Reset to default policy.';
-        showToast('Policy reset to defaults', 'ok');
+        const msg = 'Reset to default policy.';
+        setPolicyBanner(msg, 'ok');
+        showToast(msg, 'ok');
+        if (btn) { btn.textContent = 'Reset ✓'; setTimeout(() => { btn.textContent = oldText; }, 1400); }
+      } catch (e) {
+        setPolicyBanner(e.message, 'err');
+        showToast(e.message, 'err');
+        if (btn) btn.textContent = oldText;
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 
