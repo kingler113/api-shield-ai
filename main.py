@@ -1,5 +1,7 @@
 from pathlib import Path
 import time
+from typing import Optional
+
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -8,6 +10,7 @@ from pydantic import BaseModel
 from db import get_recent_alerts, init_db, log_request
 from detector import _emit_alert_with_cooldown, is_ip_blocked, run_rule_checks
 from ml_detector import score_latest_windows, train_model
+from policy import load_policy, reset_policy, update_policy
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -33,6 +36,18 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class PolicyUpdate(BaseModel):
+    rate_limit_max_req: Optional[int] = None
+    rate_limit_window_sec: Optional[int] = None
+    block_duration_sec: Optional[int] = None
+    brute_force_max_401: Optional[int] = None
+    bola_threshold: Optional[int] = None
+    alert_cooldown_sec: Optional[int] = None
+    ml_contamination: Optional[float] = None
+    ml_high_risk_threshold: Optional[int] = None
+    openapi_drift_enabled: Optional[bool] = None
+
+
 @app.middleware("http")
 async def monitor_middleware(request: Request, call_next):
     start_time = time.time()
@@ -40,6 +55,7 @@ async def monitor_middleware(request: Request, call_next):
     user_id = request.headers.get("x-user-id", "anonymous")
     request_size = int(request.headers.get("content-length", 0))
     path = request.url.path
+    policy = load_policy()
 
     # 1. Active mitigation: block temporarily banned IPs before hitting route handlers
     blocked, retry_after = is_ip_blocked(client_ip)
@@ -86,10 +102,15 @@ async def monitor_middleware(request: Request, call_next):
         status_code=response.status_code,
     )
 
-    # 5. OpenAPI / route drift check after routing (only true 404s, ignoring docs & favicon)
+    # 5. OpenAPI / route drift check (respecting live policy toggle)
     matched_route = request.scope.get("route")
     ignore_paths = {"/docs", "/openapi.json", "/redoc", "/", "/dashboard", "/favicon.ico"}
-    if matched_route is None and response.status_code == 404 and path not in ignore_paths:
+    if (
+        policy.get("openapi_drift_enabled", True)
+        and matched_route is None
+        and response.status_code == 404
+        and path not in ignore_paths
+    ):
         _emit_alert_with_cooldown(
             alert_type="OPENAPI_DRIFT",
             severity="MEDIUM",
@@ -101,6 +122,34 @@ async def monitor_middleware(request: Request, call_next):
         )
 
     return response
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {"policy": load_policy()}
+
+
+@app.patch("/api/settings")
+def patch_settings(payload: PolicyUpdate):
+    updates = payload.model_dump(exclude_none=True)
+    if "ml_contamination" in updates and not (0.01 <= updates["ml_contamination"] <= 0.45):
+        raise HTTPException(
+            status_code=400,
+            detail="ml_contamination must be between 0.01 and 0.45",
+        )
+    if "ml_high_risk_threshold" in updates and not (
+        50 <= updates["ml_high_risk_threshold"] <= 99
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="ml_high_risk_threshold must be between 50 and 99",
+        )
+    return {"status": "updated", "policy": update_policy(updates)}
+
+
+@app.post("/api/settings/reset")
+def post_settings_reset():
+    return {"status": "reset", "policy": reset_policy()}
 
 
 @app.post("/login")
