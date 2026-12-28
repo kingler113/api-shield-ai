@@ -343,6 +343,14 @@
           </tbody>
         </table>
       </div>
+
+      <div class="panel" style="margin-top:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3 style="margin:0;">Active Runtime Policy Snapshot</h3>
+          <button class="btn btn-outline" onclick="loadPolicySummary()">Refresh Snapshot</button>
+        </div>
+        <div id="coveragePolicyGrid" class="kpi-grid" style="margin-bottom:0;"></div>
+      </div>
     </section>
   </main>
 
@@ -381,6 +389,7 @@
       document.getElementById(id).classList.add('active');
       if (btn) btn.classList.add('active');
       if (id === 'policy') loadPolicy();
+      if (id === 'coverage') loadPolicySummary();
     }
 
     function logTo(elId, msg) {
@@ -527,14 +536,52 @@
       const msg = res.ok ? 'Policy updated live.' : (data.detail || 'Failed to update policy.');
       document.getElementById('policyStatus').textContent = msg;
       showToast(msg, res.ok ? 'ok' : 'err');
+      if (res.ok) loadPolicySummary();
     }
 
     async function resetPolicy() {
       const res = await fetch('/api/settings/reset', { method: 'POST' });
       if (res.ok) {
         await loadPolicy();
+        await loadPolicySummary();
         document.getElementById('policyStatus').textContent = 'Reset to default policy.';
         showToast('Policy reset to defaults', 'ok');
+      }
+    }
+
+    async function loadPolicySummary() {
+      const grid = document.getElementById('coveragePolicyGrid');
+      if (!grid) return;
+      try {
+        const res = await fetch('/api/settings');
+        const data = await res.json();
+        const p = data.policy || {};
+        grid.innerHTML = `
+          <div class="card">
+            <div class="kpi-label">Rate Limit</div>
+            <div class="kpi-val" style="font-size:22px;">${p.rate_limit_max_req ?? 15} / ${p.rate_limit_window_sec ?? 10}s</div>
+            <div class="subtitle">Block: ${p.block_duration_sec ?? 30}s</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Auth &amp; BOLA</div>
+            <div class="kpi-val" style="font-size:22px;">${p.brute_force_max_401 ?? 4} 401s / ${p.bola_threshold ?? 3} BOLA</div>
+            <div class="subtitle">Cooldown: ${p.alert_cooldown_sec ?? 15}s</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">ML Sensitivity</div>
+            <div class="kpi-val" style="font-size:22px;">${p.ml_contamination ?? 0.1}</div>
+            <div class="subtitle">High Risk &ge; ${p.ml_high_risk_threshold ?? 80}</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">OpenAPI Drift</div>
+            <div class="kpi-val" style="font-size:22px; color:${p.openapi_drift_enabled ? 'var(--ok)' : 'var(--high)'};">
+              ${p.openapi_drift_enabled ? 'ENABLED' : 'PAUSED'}
+            </div>
+            <div class="subtitle">Shadow 404 tracking</div>
+          </div>
+        `;
+      } catch (e) {
+        grid.innerHTML = `<div class="subtitle">Failed to load active policy snapshot.</div>`;
       }
     }
 
