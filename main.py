@@ -1,25 +1,21 @@
+from pathlib import Path
 import time
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from db import get_recent_alerts, init_db, log_request
 from detector import _emit_alert_with_cooldown, is_ip_blocked, run_rule_checks
 from ml_detector import score_latest_windows, train_model
 
-from pathlib import Path
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
-
 BASE_DIR = Path(__file__).resolve().parent
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
-
-@app.get("/")
-def serve_dashboard():
-    return FileResponse(BASE_DIR / "static" / "dashboard.html")
+STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(title="API Shield AI — Security Monitor")
 init_db()
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 USERS = {
     "alice": "pass123",
@@ -47,7 +43,7 @@ async def monitor_middleware(request: Request, call_next):
 
     # 1. Active mitigation: block temporarily banned IPs before hitting route handlers
     blocked, retry_after = is_ip_blocked(client_ip)
-    if blocked and path != "/dashboard":
+    if blocked and path not in {"/", "/dashboard"}:
         log_request(
             client_ip=client_ip,
             user_id=user_id,
@@ -92,7 +88,7 @@ async def monitor_middleware(request: Request, call_next):
 
     # 5. OpenAPI / route drift check after routing (only true 404s, ignoring docs & favicon)
     matched_route = request.scope.get("route")
-    ignore_paths = {"/docs", "/openapi.json", "/redoc", "/dashboard", "/favicon.ico"}
+    ignore_paths = {"/docs", "/openapi.json", "/redoc", "/", "/dashboard", "/favicon.ico"}
     if matched_route is None and response.status_code == 404 and path not in ignore_paths:
         _emit_alert_with_cooldown(
             alert_type="OPENAPI_DRIFT",
@@ -141,9 +137,14 @@ def alerts(limit: int = 50):
     return {"alerts": get_recent_alerts(limit=limit)}
 
 
+@app.get("/")
+def serve_dashboard():
+    return FileResponse(STATIC_DIR / "dashboard.html")
+
+
 @app.get("/dashboard")
 def dashboard():
-    return FileResponse("static/dashboard.html")
+    return FileResponse(STATIC_DIR / "dashboard.html")
 
 
 @app.get("/health")
