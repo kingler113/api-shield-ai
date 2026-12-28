@@ -7,6 +7,17 @@ from db import get_recent_alerts, init_db, log_request
 from detector import _emit_alert_with_cooldown, is_ip_blocked, run_rule_checks
 from ml_detector import score_latest_windows, train_model
 
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+
+BASE_DIR = Path(__file__).resolve().parent
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+@app.get("/")
+def serve_dashboard():
+    return FileResponse(BASE_DIR / "static" / "dashboard.html")
+
 app = FastAPI(title="API Shield AI — Security Monitor")
 init_db()
 
