@@ -3,6 +3,7 @@ import time
 from typing import Optional
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -19,6 +20,8 @@ app = FastAPI(title="API Shield AI — Security Monitor")
 init_db()
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+BYPASS_MIDDLEWARE_EXACT = {"/health", "/favicon.ico"}
 
 USERS = {
     "alice": "pass123",
@@ -50,24 +53,32 @@ class PolicyUpdate(BaseModel):
 
 @app.middleware("http")
 async def monitor_middleware(request: Request, call_next):
-    start_time = time.time()
+    path = request.url.path
+    if path in BYPASS_MIDDLEWARE_EXACT or path.startswith("/static/"):
+        return await call_next(request)
+
+    start_time = time.monotonic()
     client_ip = request.client.host if request.client else "unknown"
     user_id = request.headers.get("x-user-id", "anonymous")
-    request_size = int(request.headers.get("content-length", 0))
-    path = request.url.path
-    policy = load_policy()
+    try:
+        request_size = int(request.headers.get("content-length", 0))
+    except ValueError:
+        request_size = 0
+
+    policy = await run_in_threadpool(load_policy)
 
     # 1. Active mitigation: block temporarily banned IPs before hitting route handlers
     blocked, retry_after = is_ip_blocked(client_ip)
     if blocked and path not in {"/", "/dashboard"}:
-        log_request(
-            client_ip=client_ip,
-            user_id=user_id,
-            method=request.method,
-            path=path,
-            status_code=429,
-            request_size=request_size,
-            response_time_ms=0.0,
+        await run_in_threadpool(
+            log_request,
+            client_ip,
+            user_id,
+            request.method,
+            path,
+            429,
+            request_size,
+            0.0,
         )
         return JSONResponse(
             status_code=429,
@@ -80,26 +91,28 @@ async def monitor_middleware(request: Request, call_next):
     # 2. Execute actual endpoint
     response = await call_next(request)
 
-    process_time_ms = (time.time() - start_time) * 1000
+    process_time_ms = (time.monotonic() - start_time) * 1000
 
-    # 3. Persist request telemetry to SQLite
-    log_request(
-        client_ip=client_ip,
-        user_id=user_id,
-        method=request.method,
-        path=path,
-        status_code=response.status_code,
-        request_size=request_size,
-        response_time_ms=process_time_ms,
+    # 3. Persist request telemetry to SQLite off the event loop
+    await run_in_threadpool(
+        log_request,
+        client_ip,
+        user_id,
+        request.method,
+        path,
+        response.status_code,
+        request_size,
+        process_time_ms,
     )
 
     # 4. Run OWASP rules (Rate abuse + block, Brute-force, BOLA) with cooldown
-    run_rule_checks(
-        client_ip=client_ip,
-        user_id=user_id,
-        method=request.method,
-        path=path,
-        status_code=response.status_code,
+    await run_in_threadpool(
+        run_rule_checks,
+        client_ip,
+        user_id,
+        request.method,
+        path,
+        response.status_code,
     )
 
     # 5. OpenAPI / route drift check (respecting live policy toggle)
@@ -111,14 +124,15 @@ async def monitor_middleware(request: Request, call_next):
         and response.status_code == 404
         and path not in ignore_paths
     ):
-        _emit_alert_with_cooldown(
-            alert_type="OPENAPI_DRIFT",
-            severity="MEDIUM",
-            risk_score=60,
-            client_ip=client_ip,
-            user_id=user_id,
-            path=path,
-            reason=f"Undeclared endpoint accessed: {request.method} {path}",
+        await run_in_threadpool(
+            _emit_alert_with_cooldown,
+            "OPENAPI_DRIFT",
+            "MEDIUM",
+            60,
+            client_ip,
+            user_id,
+            path,
+            f"Undeclared endpoint accessed: {request.method} {path}",
         )
 
     return response
